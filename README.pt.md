@@ -22,12 +22,14 @@ Adiciona ao `app.json`:
       [
         "expo-assistant-functions",
         {
-          "appDescription": "Descrição da app para assistentes de IA",
-          "category": "myapp",
+          "android": {
+            "appDescription": "Descrição da app para assistentes de IA"
+          },
           "functions": [
             {
               "name": "createProject",
               "description": "Cria um novo projeto",
+              "android": { "accessLevel": "ANDROID_TRUSTED" },
               "parameters": [
                 {
                   "name": "projectName",
@@ -44,16 +46,18 @@ Adiciona ao `app.json`:
 }
 ```
 
+Cada função requer `android.accessLevel` (`SELF`, `SYSTEM` ou `ANDROID_TRUSTED`) para Android. Nomes, descrições, parâmetros e tipos de retorno das funções são partilhados entre plataformas.
+
 ### Opções Android (tempos e prewarm)
 
-O plugin injeta `<meta-data>` na `<application>` para o módulo nativo ler timeouts em runtime. Os métodos `@AppFunction` gerados são **`suspend fun`**, executados pelo Jetpack `androidx.appfunctions` numa corrotina — sem bloquear a main thread (a UI não congela enquanto o JS responde).
+O plugin injeta `<meta-data>` na `<application>` para o módulo nativo ler timeouts em runtime. Os métodos `@AppFunctionDeclaration` gerados são **`suspend fun`**, permitindo que a chamada JS suspenda sem bloquear a main thread.
 
 | Opção `app.json` | Meta-data | Predefinição | Descrição |
 |------------------|-----------|--------------|-----------|
-| `coldStartTimeoutMs` | `WAIT_FOR_MODULE_MS` | `60000` | Tempo máximo à espera do módulo nativo `AppFunctions` (RN a inicializar). |
-| `invokeTimeoutMs` | `INVOKE_TIMEOUT_MS` | `45000` | Tempo máximo até o JS chamar `handleFunctionResult` após `onFunctionCall`. |
-| `headlessTaskTimeoutMs` | `HEADLESS_TASK_TIMEOUT_MS` | `60000` | Timeout do `HeadlessJsTaskConfig` no `AppFunctionHeadlessService`. |
-| `prewarmHeadlessOnLaunch` | — | `true` | Se `true`, o plugin insere `AppFunctionHeadlessService.start(this)` em `MainApplication.onCreate` para aquecer o runtime antes do primeiro pedido. |
+| `android.coldStartTimeoutMs` | `WAIT_FOR_MODULE_MS` | `60000` | Tempo máximo à espera do módulo nativo `AppFunctions` (RN a inicializar). |
+| `android.invokeTimeoutMs` | `INVOKE_TIMEOUT_MS` | `45000` | Tempo máximo até o JS chamar `handleFunctionResult` após `onFunctionCall`. |
+| `android.headlessTaskTimeoutMs` | `HEADLESS_TASK_TIMEOUT_MS` | `60000` | Timeout do `HeadlessJsTaskConfig` no `AppFunctionHeadlessService`. |
+| `android.prewarmHeadlessOnLaunch` | — | `true` | Pré-inicializa o runtime headless através do ReactHost após a inicialização do React Native. |
 
 Exemplo:
 
@@ -64,11 +68,12 @@ Exemplo:
       [
         "expo-assistant-functions",
         {
-          "category": "myapp",
-          "prewarmHeadlessOnLaunch": true,
-          "coldStartTimeoutMs": 90000,
-          "invokeTimeoutMs": 45000,
-          "headlessTaskTimeoutMs": 90000,
+          "android": {
+            "prewarmHeadlessOnLaunch": true,
+            "coldStartTimeoutMs": 90000,
+            "invokeTimeoutMs": 45000,
+            "headlessTaskTimeoutMs": 90000
+          },
           "functions": []
         }
       ]
@@ -161,8 +166,9 @@ Durante o `expo prebuild`, o config plugin:
 
 ## Requisitos
 
-- Expo SDK 55+
-- Android 16 (API 36) para App Functions
+- Expo SDK 56+
+- Builds Android App Functions: `compileSdk` 37+, `targetSdk` 36+, Android Gradle Plugin 9.1+
+- A execução headless em Android requer a New Architecture do React Native (`ReactHost`)
 - iOS 16+ para App Intents
 
 ## Testar no Android (terminal / ADB)

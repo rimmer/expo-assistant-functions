@@ -21,6 +21,8 @@ export interface FunctionReturn {
 }
 
 export interface FunctionDefinition {
+	/** Caller access required when prebuilding Android. */
+	android?: { accessLevel: "SELF" | "SYSTEM" | "ANDROID_TRUSTED" };
 	description?: string;
 	name: string;
 	parameters?: FunctionParameter[];
@@ -31,6 +33,10 @@ export interface FunctionCallEvent {
 	callId: string;
 	functionName: string;
 	params: Record<string, unknown>;
+	/** Aborted when Android cancels or times out this invocation. */
+	signal: AbortSignal;
+	/** Check immediately before side effects; this is not an atomic authorization guard. */
+	isValid: () => boolean;
 }
 
 export type FunctionHandler = (event: FunctionCallEvent) => Promise<unknown>;
@@ -43,72 +49,74 @@ const isAndroid = Platform.OS === "android";
 
 type ActiveHeadless = {
 	inflight: number;
-	safetyId: ReturnType<typeof setTimeout>;
-	seal: () => void;
+	checkIdle: () => void;
 };
 
-let activeHeadless: ActiveHeadless | null = null;
+const headlessSessions = new Set<ActiveHeadless>();
 
-function armHeadlessSession(
-	resolve: () => void,
-	cleanup: (() => void) | undefined
-): void {
-	const seal = (): void => {
-		if (!activeHeadless) {
-			return;
-		}
-		clearTimeout(activeHeadless.safetyId);
-		activeHeadless = null;
-		try {
-			cleanup?.();
-		} catch {
-			// best-effort
-		}
-		resolve();
-	};
-	activeHeadless = {
+function armHeadlessSession(resolve: () => void): void {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const session: ActiveHeadless = {
 		inflight: 0,
-		// Upper bound: must exceed native HEADLESS_TASK_TIMEOUT_MS + invoke margin so we never
-		// finish the headless task before the ContentProvider bridge returns.
-		safetyId: setTimeout(seal, 120_000),
-		seal,
+		checkIdle: () => {
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				if (session.inflight === 0 && !nativeModule.hasActiveFunctionCalls()) {
+					headlessSessions.delete(session);
+					resolve();
+				} else {
+					session.checkIdle();
+				}
+			}, 50);
+		},
 	};
+	headlessSessions.add(session);
+	session.checkIdle();
 }
 
-function headlessBridgeCallStart(): void {
-	if (activeHeadless) {
-		activeHeadless.inflight++;
-	}
-}
-
-function headlessBridgeCallEnd(): void {
-	const h = activeHeadless;
-	if (!h) {
-		return;
-	}
-	h.inflight--;
-	if (h.inflight <= 0) {
-		h.seal();
-	}
+function headlessBridgeCallStart(): () => void {
+	const sessions = [...headlessSessions];
+	for (const session of sessions) session.inflight++;
+	return () => {
+		for (const session of sessions) {
+			session.inflight--;
+			if (session.inflight === 0) session.checkIdle();
+		}
+	};
 }
 
 function sendResult(callId: string, result: unknown): void {
 	if (isIOS) {
 		nativeModule.completeIntent(callId, { value: result });
 	} else {
-		nativeModule.handleFunctionResult(callId, JSON.stringify(result));
+		nativeModule.handleFunctionResult(callId, JSON.stringify({ result: result ?? null }));
 	}
 }
 
-function sendError(callId: string, message: string): void {
+function sendError(callId: string, error: unknown): void {
+	const value = error && typeof error === "object" ? error as {
+		code?: unknown; message?: unknown; details?: unknown;
+	} : {};
+	const message = typeof value.message === "string" ? value.message :
+		typeof error === "string" ? error : "Unknown error";
 	if (isIOS) {
 		nativeModule.failIntent(callId, { error: message });
 	} else {
-		nativeModule.handleFunctionResult(
-			callId,
-			JSON.stringify({ error: message })
-		);
+		nativeModule.handleFunctionResult(callId, JSON.stringify({
+			error: {
+				code: typeof value.code === "string" ? value.code : "FUNCTION_ERROR",
+				message,
+				...(value.details === undefined ? {} : { details: value.details }),
+			},
+		}));
 	}
+}
+
+const activeCalls = new Map<string, { cancel: () => void }>();
+if (isAndroid) {
+	nativeModule.addListener("onFunctionCallCancelled", ({ callId }: { callId: string }) => {
+		activeCalls.get(callId)?.cancel();
+	});
 }
 
 const handlers = new Map<string, FunctionHandler>();
@@ -129,42 +137,45 @@ nativeModule.addListener(
 		const callId = event.id ?? event.callId ?? "";
 		const params = event.parameters ?? event.params ?? {};
 
-		if (isAndroid) {
-			headlessBridgeCallStart();
-		}
+		const controller = new AbortController();
+		const endHeadless = isAndroid ? headlessBridgeCallStart() : () => {};
+		let finished = false;
+		const finish = (): void => {
+			if (finished) return;
+			finished = true;
+			activeCalls.delete(callId);
+			endHeadless();
+		};
+		const isValid = (): boolean =>
+			!finished && !controller.signal.aborted &&
+			(!isAndroid || nativeModule.isFunctionCallValid(callId));
+		activeCalls.set(callId, {
+			cancel: () => {
+				controller.abort();
+				finish();
+			},
+		});
 
 		const handler = handlers.get(functionName) ?? handlers.get("*");
-		if (!handler) {
-			sendError(
-				callId,
-				`No handler registered for "${functionName}". Available: ${[...handlers.keys()].join(", ")}`
-			);
-			if (isAndroid) {
-				headlessBridgeCallEnd();
-			}
-			return;
-		}
-
-		handler({ functionName, callId, params })
-			.then((result) => {
-				sendResult(callId, result);
-			})
-			.catch((error: unknown) => {
-				sendError(
-					callId,
-					error instanceof Error ? error.message : "Unknown error"
+		Promise.resolve().then(() => {
+			if (!isValid()) return;
+			if (!handler) {
+				throw new Error(
+					`No handler registered for "${functionName}". Available: ${[...handlers.keys()].join(", ")}`
 				);
-			})
-			.finally(() => {
-				if (isAndroid) {
-					headlessBridgeCallEnd();
-				}
-			});
+			}
+			return handler({ functionName, callId, params, signal: controller.signal, isValid });
+		}).then((result) => {
+			if (isValid()) sendResult(callId, result);
+		}).catch((error: unknown) => {
+			if (isValid()) sendError(callId, error);
+		}).finally(finish);
 	}
 );
 
 export function on(functionName: string, handler: FunctionHandler): () => void {
 	handlers.set(functionName, handler);
+	if (isAndroid) nativeModule.setBridgeReady();
 	return () => {
 		handlers.delete(functionName);
 	};
@@ -174,23 +185,13 @@ export function off(functionName: string): void {
 	handlers.delete(functionName);
 }
 
-let headlessRegisterFn: (() => (() => void) | void) | null = null;
-
-// Auto-register headless task at module init (Android only).
-// The headless task calls the user-provided registerFn when it starts.
+// Auto-register the task at module initialization so it can run without an Activity.
 if (isAndroid) {
 	// taskProvider must return (taskData) => Promise — see AppRegistry.startHeadlessTask
 	AppRegistry.registerHeadlessTask(
 		"AppFunctionHeadlessTask",
 		() => (_taskData: unknown) =>
-			new Promise<void>((resolve) => {
-				if (headlessRegisterFn) {
-					const cleanup = headlessRegisterFn() ?? undefined;
-					armHeadlessSession(resolve, cleanup);
-				} else {
-					setTimeout(resolve, 5_000);
-				}
-			})
+			new Promise<void>((resolve) => armHeadlessSession(resolve))
 	);
 }
 
@@ -205,10 +206,8 @@ if (isAndroid) {
 export function registerHeadlessHandlers(
 	registerFn: () => (() => void) | void
 ): void {
-	headlessRegisterFn = registerFn;
-	const cleanup = registerFn();
-	// cleanup in foreground mode is handled by the caller's lifecycle
-	void cleanup;
+	registerFn();
+	if (isAndroid) nativeModule.setBridgeReady();
 }
 
 export function createTypedHandler<
@@ -216,18 +215,16 @@ export function createTypedHandler<
 >(
 	fnHandlers: {
 		[K in keyof T & string]?: (
-			params: T[K]["params"]
+			params: T[K]["params"], event: FunctionCallEvent
 		) => Promise<T[K]["result"]>;
 	}
 ): FunctionHandler {
 	return (event) => {
 		const fnHandler = fnHandlers[event.functionName as keyof T & string];
 		if (!fnHandler) {
-			return Promise.resolve({
-				error: `Unknown function: ${event.functionName}`,
-			});
+			throw new Error(`Unknown function: ${event.functionName}`);
 		}
-		return fnHandler(event.params as T[keyof T & string]["params"]);
+		return fnHandler(event.params as T[keyof T & string]["params"], event);
 	};
 }
 
@@ -235,6 +232,7 @@ export function createTypedHandler<
 
 export function setFunctionHandler(handler: FunctionHandler): void {
 	handlers.set("*", handler);
+	if (isAndroid) nativeModule.setBridgeReady();
 }
 
 export function clearFunctionHandler(): void {

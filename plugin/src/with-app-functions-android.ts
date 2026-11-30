@@ -6,14 +6,10 @@ import {
 	withDangerousMod,
 	withProjectBuildGradle,
 } from "expo/config-plugins";
-import type {
-	AppFunctionsPluginProps,
-	FunctionDefinition,
-} from "./app-functions.types";
+import type { AppFunctionsPluginProps } from "./app-functions.types";
 import { generateAppFunctionsKotlin } from "./with-generated-sources";
 
-const { addMetaDataItemToMainApplication, getMainApplicationOrThrow } =
-	AndroidConfig.Manifest;
+const { getMainApplicationOrThrow } = AndroidConfig.Manifest;
 
 const PREWARM_REGION_START = "// expo-assistant-functions prewarm start";
 const PREWARM_REGION_END = "// expo-assistant-functions prewarm end";
@@ -34,9 +30,9 @@ function applyAssistantFunctionsMetaData(
 	mainApp: AndroidConfig.Manifest.ManifestApplication,
 	props: AppFunctionsPluginProps,
 ): void {
-	const waitMs = props.coldStartTimeoutMs ?? 60_000;
-	const invokeMs = props.invokeTimeoutMs ?? 45_000;
-	const headlessMs = props.headlessTaskTimeoutMs ?? 60_000;
+	const waitMs = props.android?.coldStartTimeoutMs ?? 60_000;
+	const invokeMs = props.android?.invokeTimeoutMs ?? 45_000;
+	const headlessMs = props.android?.headlessTaskTimeoutMs ?? 60_000;
 
 	const mainAppAny = mainApp as Record<string, unknown>;
 	const existingMeta = (mainAppAny["meta-data"] ?? []) as Array<{
@@ -96,76 +92,56 @@ function ensurePrewarmInMainApplication(
 		}
 	}
 
-	const onCreateAnchor =
-		/(override fun onCreate\(\)\s*\{\s*\n\s*super\.onCreate\(\))/;
-	if (onCreateAnchor.test(result)) {
-		result = result.replace(
-			onCreateAnchor,
-			`$1
+	const initAnchor = /^([ \t]*loadReactNative\(this\)[ \t]*)$/m;
+	if (!initAnchor.test(result)) {
+		throw new Error("expo-assistant-functions: cannot locate loadReactNative(this) in MainApplication; disable android.prewarmHeadlessOnLaunch or initialize prewarming after React Native manually");
+	}
+	result = result.replace(
+		initAnchor,
+		`$1
     ${PREWARM_REGION_START}
     AppFunctionHeadlessService.start(this)
     ${PREWARM_REGION_END}`,
-		);
-	}
+	);
 
 	return result;
 }
 
-const APPFUNCTIONS_VERSION = "1.0.0-alpha08";
-const KSP_VERSION = "2.1.20-2.0.1";
+const APPFUNCTIONS_VERSION = "1.0.0";
+const KSP_VERSION = "2.2.10-2.0.2";
 
 const KSP_PLUGIN_LINE = 'apply plugin: "com.google.devtools.ksp"';
-const KSP_DEP_CLASSPATH = `classpath('com.google.devtools.ksp:symbol-processing-gradle-plugin:${KSP_VERSION}')`;
 
-const KSP_BLOCK = `ksp {
-    arg("appfunctions:aggregateAppFunctions", "true")
-    arg("appfunctions:generateMetadataFromSchema", "true")
-}`;
+const SDK_VALIDATION = `// expo-assistant-functions SDK validation
+afterEvaluate {
+    def compileApi = android.compileSdkVersion?.toString()?.replaceFirst(/^android-/, '')?.tokenize('.')?.first()?.toInteger()
+    def targetApi = android.defaultConfig.targetSdkVersion?.apiLevel
+    if (compileApi == null || compileApi < 37 || targetApi == null || targetApi < 36) {
+        throw new GradleException("expo-assistant-functions requires compileSdk >= 37 and targetSdk >= 36")
+    }
+}
+// expo-assistant-functions SDK validation end`;
 
 const APPFUNCTIONS_IMPL_DEP = `implementation('androidx.appfunctions:appfunctions:${APPFUNCTIONS_VERSION}')`;
-const APPFUNCTIONS_SERVICE_DEP = `implementation('androidx.appfunctions:appfunctions-service:${APPFUNCTIONS_VERSION}')`;
 const APPFUNCTIONS_KSP_DEP = `ksp('androidx.appfunctions:appfunctions-compiler:${APPFUNCTIONS_VERSION}')`;
 
 function patchAppBuildGradle(contents: string): string {
-	let result = contents;
-
+	let result = contents
+		.replace(/^[ \t]*arg\(["']appfunctions:(?:aggregateAppFunctions|generateMetadataFromSchema)["'][^\n]*\n/gm, "")
+		.replace(/^[ \t]*(?:implementation|ksp)[ \t]*\(?[ \t]*['"]androidx\.appfunctions:appfunctions(?:-service|-compiler)?(?::[^'"]*)?['"][ \t]*\)?[ \t]*\n/gm, "");
 	if (!result.includes(KSP_PLUGIN_LINE)) {
 		const lines = result.split("\n");
-		const lastApplyIdx = lines.reduce((last, line, idx) => {
-			if (line.trimStart().startsWith("apply plugin:")) {
-				return idx;
-			}
-			return last;
-		}, -1);
+		const lastApplyIdx = lines.reduce((last, line, idx) =>
+			line.trimStart().startsWith("apply plugin:") ? idx : last, -1);
 		lines.splice(lastApplyIdx + 1, 0, KSP_PLUGIN_LINE);
 		result = lines.join("\n");
 	}
-
-	if (!result.includes("appfunctions:aggregateAppFunctions")) {
-		const reactBlockIdx = result.indexOf("react {");
-		if (reactBlockIdx === -1) {
-			const pluginsEnd = result.lastIndexOf("apply plugin:");
-			const nextNewline = result.indexOf("\n", pluginsEnd);
-			const afterPlugins = result.slice(nextNewline);
-			const pluginLine = result.slice(pluginsEnd, nextNewline + 1);
-			const before = result.slice(0, pluginsEnd);
-			result = `${before}${pluginLine}\n${KSP_BLOCK}\n${afterPlugins.slice(1)}`;
-		} else {
-			const beforeReact = result.slice(0, reactBlockIdx);
-			const afterReact = result.slice(reactBlockIdx);
-			result = `${beforeReact}\n${KSP_BLOCK}\n\n${afterReact}`;
-		}
-	}
-
-	if (!result.includes("androidx.appfunctions:appfunctions")) {
-		const depsBlock = result.lastIndexOf("dependencies {");
-		if (depsBlock !== -1) {
-			const insertPoint = result.indexOf("\n", depsBlock) + 1;
-			const depLines = `\n    ${APPFUNCTIONS_IMPL_DEP}\n    ${APPFUNCTIONS_SERVICE_DEP}\n    ${APPFUNCTIONS_KSP_DEP}\n`;
-			result = `${result.slice(0, insertPoint)}${depLines}${result.slice(insertPoint)}`;
-		}
-	}
-
+	const depsBlock = result.lastIndexOf("dependencies {");
+	if (depsBlock === -1) throw new Error("expo-assistant-functions: app build.gradle has no dependencies block");
+	const insertPoint = result.indexOf("\n", depsBlock) + 1;
+	result = `${result.slice(0, insertPoint)}    ${APPFUNCTIONS_IMPL_DEP}\n    ${APPFUNCTIONS_KSP_DEP}\n${result.slice(insertPoint)}`;
+	result = result.replace(/\n?\/\/ expo-assistant-functions SDK validation\n(?:afterEvaluate \{[\s\S]*?\n\})(?:\n\/\/ expo-assistant-functions SDK validation end)?\n?/, "");
+	result += `\n${SDK_VALIDATION}\n`;
 	return result;
 }
 
@@ -174,24 +150,15 @@ function patchAndroidManifest(
 	props: AppFunctionsPluginProps,
 ): AndroidConfig.Manifest.AndroidManifest {
 	const mainApp = getMainApplicationOrThrow(manifest);
-	const existing = mainApp["meta-data"]?.find(
-		(m: { $?: Record<string, string> }) =>
-			m.$?.["android:name"] === "android.app.appfunctions.app_metadata"
-	);
-
-	if (!existing) {
-		addMetaDataItemToMainApplication(
-			mainApp,
-			"android.app.appfunctions.app_metadata",
-			"@xml/app_metadata",
-			"resource"
-		);
-	}
-
-	// EXECUTE_APP_FUNCTIONS is for caller apps (agents) that invoke other packages'
-	// functions — not required for the publishing app. See developer.android.com/ai/appfunctions
-
 	const mainAppAny = mainApp as Record<string, unknown>;
+	const metadataName = "android.app.appfunctions.app_metadata";
+	const meta = (mainAppAny["meta-data"] ?? []) as Array<{ $?: Record<string, string> }>;
+	mainAppAny["meta-data"] = meta.filter((item) => item.$?.["android:name"] !== metadataName);
+	const properties = (mainAppAny.property ?? []) as Array<{ $?: Record<string, string> }>;
+	mainAppAny.property = [
+		...properties.filter((item) => item.$?.["android:name"] !== metadataName),
+		{ $: { "android:name": metadataName, "android:resource": "@xml/app_metadata" } },
+	];
 
 	// Drop legacy ContentProvider bridge (replaced by direct suspend call to AppFunctionsModule)
 	const providers = (mainAppAny.provider ?? []) as Array<{
@@ -210,14 +177,37 @@ function patchAndroidManifest(
 	const svcArr = (mainAppAny.service ?? []) as Array<{
 		$?: Record<string, string>;
 	}>;
-	const hasHeadless = svcArr.some(
+	const serviceName = "expo.modules.appfunctions.generated.ExpoAppFunctionService";
+	const retainedServices = svcArr.filter((service) => service.$?.["android:name"] !== serviceName);
+	for (const service of retainedServices as Array<{ $?: Record<string, string>; "intent-filter"?: Array<{ action?: Array<{ $?: Record<string, string> }> }> }>) {
+		if (service["intent-filter"]?.some((filter) =>
+			filter.action?.some((action) => action.$?.["android:name"] === "android.app.appfunctions.AppFunctionService"))) {
+			throw new Error("expo-assistant-functions: another AppFunctionService is already registered; only one service per app is supported");
+		}
+	}
+	if (props.functions.length) {
+		retainedServices.push({
+			$: {
+				"android:name": serviceName,
+				"android:permission": "android.permission.BIND_APP_FUNCTION_SERVICE",
+				"android:exported": "true",
+			},
+			property: [
+				{ $: { "android:name": "android.app.appfunctions.schema", "android:value": "app_functions_schema.xsd" } },
+				{ $: { "android:name": "android.app.appfunctions.v2", "android:value": "expo_app_functions.xml" } },
+			],
+			"intent-filter": [{ action: [{ $: { "android:name": "android.app.appfunctions.AppFunctionService" } }] }],
+		} as typeof retainedServices[number]);
+	}
+	mainAppAny.service = retainedServices;
+	const hasHeadless = retainedServices.some(
 		(s: { $?: Record<string, string> }) =>
 			s.$?.["android:name"] ===
 			"expo.modules.appfunctions.AppFunctionHeadlessService"
 	);
 	if (!hasHeadless) {
 		mainAppAny.service = [
-			...svcArr,
+			...retainedServices,
 			{
 				$: {
 					"android:name":
@@ -233,6 +223,7 @@ function patchAndroidManifest(
 	return manifest;
 }
 
+
 function withGeneratedKotlinSources(
 	config: Parameters<ConfigPlugin>[0],
 	props: AppFunctionsPluginProps
@@ -240,6 +231,10 @@ function withGeneratedKotlinSources(
 	return withDangerousMod(config, [
 		"android",
 		(config) => {
+			validateAndroidOptions(props);
+			const { rmSync } = require("node:fs");
+			const { join } = require("node:path");
+			rmSync(join(config.modRequest.projectRoot, "android", "app", "src", "main", "res", "values", "expo_assistant_functions_bools.xml"), { force: true });
 			generateAppFunctionsKotlin(config.modRequest.projectRoot, props);
 			return config;
 		},
@@ -258,8 +253,16 @@ function withAppBuildGradleMod(
 	});
 }
 
-function patchProjectBuildGradle(contents: string): string {
-	if (contents.includes("symbol-processing-gradle-plugin")) {
+function patchProjectBuildGradle(contents: string, kspVersion?: string): string {
+	const classpath = /com\.google\.devtools\.ksp:symbol-processing-gradle-plugin:([^'")\s]+)/;
+	const existing = contents.match(classpath);
+	if (existing) {
+		if (kspVersion) {
+			return contents.replace(classpath, `com.google.devtools.ksp:symbol-processing-gradle-plugin:${kspVersion}`);
+		}
+		if (["2.1.20-2.0.1", "2.2.0-2.0.2"].includes(existing[1])) {
+			return contents.replace(classpath, `com.google.devtools.ksp:symbol-processing-gradle-plugin:${KSP_VERSION}`);
+		}
 		return contents;
 	}
 
@@ -268,20 +271,20 @@ function patchProjectBuildGradle(contents: string): string {
 		const depsStart = contents.indexOf("dependencies {", buildscriptIdx);
 		if (depsStart !== -1) {
 			const insertPoint = contents.indexOf("\n", depsStart) + 1;
-			return `${contents.slice(0, insertPoint)}        ${KSP_DEP_CLASSPATH}\n${contents.slice(insertPoint)}`;
+			return `${contents.slice(0, insertPoint)}        classpath('com.google.devtools.ksp:symbol-processing-gradle-plugin:${kspVersion ?? KSP_VERSION}')\n${contents.slice(insertPoint)}`;
 		}
 	}
 
-	return contents;
+	throw new Error("expo-assistant-functions: project build.gradle has no buildscript dependencies block for KSP");
 }
 
 function withProjectBuildGradleMod(
 	config: Parameters<ConfigPlugin>[0],
-	_props: AppFunctionsPluginProps
+	props: AppFunctionsPluginProps
 ) {
 	return withProjectBuildGradle(config, (config) => {
 		config.modResults.contents = patchProjectBuildGradle(
-			config.modResults.contents
+			config.modResults.contents, props.android?.kspVersion
 		);
 		return config;
 	});
@@ -297,165 +300,13 @@ function withAndroidManifestMod(
 	});
 }
 
-/** Override Jetpack default (false) so PlatformAppFunctionService can bind. */
-function withPlatformAppFunctionServiceEnabled(
-	config: Parameters<ConfigPlugin>[0]
-) {
-	return withDangerousMod(config, [
-		"android",
-		(c) => {
-			const { mkdirSync, writeFileSync } = require("node:fs");
-			const { join } = require("node:path");
-			const dir = join(
-				c.modRequest.projectRoot,
-				"android",
-				"app",
-				"src",
-				"main",
-				"res",
-				"values"
-			);
-			mkdirSync(dir, { recursive: true });
-			writeFileSync(
-				join(dir, "expo_assistant_functions_bools.xml"),
-				`<?xml version="1.0" encoding="utf-8"?>
-<resources>
-	<bool name="enablePlatformAppFunctionService">true</bool>
-</resources>
-`
-			);
-			return c;
-		},
-	]);
-}
-
-const MAIN_APP_CLASS_FULL =
-	/(class\s+MainApplication\s*:\s*Application\s*\(\s*\)\s*,\s*ReactApplication\s*)\{/;
-const MAIN_APP_CLASS_SIMPLE =
-	/(class\s+MainApplication\s*:\s*Application\s*\(\s*\)\s*)\{/;
-const MAIN_APP_CLASS_ANY = /(class\s+MainApplication[^{]*)\{/;
-const IMPORT_APPFUNCTION =
-	"import androidx.appfunctions.service.AppFunctionConfiguration\n";
-
-const APPFUNCTION_CONFIG_REGION_START =
-	"// expo-assistant-functions AppFunctionConfiguration start";
-const APPFUNCTION_CONFIG_REGION_END =
-	"// expo-assistant-functions AppFunctionConfiguration end";
-
-const MARKED_APPFUNCTION_CONFIG = new RegExp(
-	`${APPFUNCTION_CONFIG_REGION_START}[\\s\\S]*?${APPFUNCTION_CONFIG_REGION_END}\\n?`,
-	"m"
-);
-
-function toPascalCase(str: string): string {
-	return str.charAt(0).toUpperCase() + str.slice(1);
-}
-
-/** Jetpack needs explicit factories for generated *Impl classes (see AppFunctionConfiguration.Builder). */
-function buildMarkedAppFunctionConfigurationBlock(
-	functions: FunctionDefinition[]
-): string {
-	if (!functions.length) {
-		return `    ${APPFUNCTION_CONFIG_REGION_START}
-    override val appFunctionConfiguration: AppFunctionConfiguration
-        get() = AppFunctionConfiguration.Builder().build()
-    ${APPFUNCTION_CONFIG_REGION_END}
-`;
-	}
-	const factories = functions
-		.map((f) => {
-			const cls = `${toPascalCase(f.name)}Impl`;
-			return `            .addEnclosingClassFactory(${cls}::class.java) { ${cls}() }`;
-		})
-		.join("\n");
-	return `    ${APPFUNCTION_CONFIG_REGION_START}
-    override val appFunctionConfiguration: AppFunctionConfiguration
-        get() = AppFunctionConfiguration.Builder()
-${factories}
-            .build()
-    ${APPFUNCTION_CONFIG_REGION_END}
-`;
-}
-
-function ensureGeneratedImplImports(
-	src: string,
-	functions: FunctionDefinition[]
-): string {
-	const anchor = "import androidx.appfunctions.service.AppFunctionConfiguration";
-	if (!src.includes(anchor)) {
-		return src;
-	}
-	const lines = functions
-		.map((f) => {
-			const line = `import expo.modules.appfunctions.generated.${toPascalCase(f.name)}Impl`;
-			return src.includes(line) ? null : line;
-		})
-		.filter(Boolean) as string[];
-	if (!lines.length) {
-		return src;
-	}
-	return src.replace(anchor, `${anchor}\n${lines.join("\n")}`);
-}
-
-function patchMainApplication(
-	src: string,
-	functions: FunctionDefinition[]
-): string {
-	let result = ensureGeneratedImplImports(src, functions);
-
-	if (MARKED_APPFUNCTION_CONFIG.test(result)) {
-		result = result.replace(
-			MARKED_APPFUNCTION_CONFIG,
-			buildMarkedAppFunctionConfigurationBlock(functions)
-		);
-		return ensureGeneratedImplImports(result, functions);
-	}
-
-	if (!result.includes(IMPORT_APPFUNCTION.trim())) {
-		const lastImport = result.lastIndexOf("import ");
-		const endOfImport = result.indexOf("\n", lastImport) + 1;
-		result = `${result.slice(0, endOfImport)}${IMPORT_APPFUNCTION}${result.slice(endOfImport)}`;
-	}
-	result = ensureGeneratedImplImports(result, functions);
-
-	if (!result.includes("AppFunctionConfiguration.Provider")) {
-		if (MAIN_APP_CLASS_FULL.test(result)) {
-			result = result.replace(
-				MAIN_APP_CLASS_FULL,
-				"$1, AppFunctionConfiguration.Provider {"
-			);
-		} else if (MAIN_APP_CLASS_SIMPLE.test(result)) {
-			result = result.replace(
-				MAIN_APP_CLASS_SIMPLE,
-				"$1, AppFunctionConfiguration.Provider {"
-			);
-		} else if (MAIN_APP_CLASS_ANY.test(result)) {
-			const match = result.match(MAIN_APP_CLASS_ANY);
-			if (match?.[1] && !match[1].includes("AppFunctionConfiguration")) {
-				result = result.replace(
-					MAIN_APP_CLASS_ANY,
-					"$1, AppFunctionConfiguration.Provider {"
-				);
-			}
-		}
-	}
-
-	const emptyGetter =
-		/override val appFunctionConfiguration: AppFunctionConfiguration\n\s+get\(\) = AppFunctionConfiguration\.Builder\(\)\.build\(\)/;
-	if (emptyGetter.test(result)) {
-		result = result.replace(
-			emptyGetter,
-			buildMarkedAppFunctionConfigurationBlock(functions).trimEnd()
-		);
-		return ensureGeneratedImplImports(result, functions);
-	}
-
-	if (!result.includes("appFunctionConfiguration")) {
-		const lastBrace = result.lastIndexOf("}");
-		result = `${result.slice(0, lastBrace)}\n${buildMarkedAppFunctionConfigurationBlock(functions)}\n${result.slice(lastBrace)}`;
-	}
-
-	return result;
+function patchMainApplication(src: string): string {
+	return src
+		.replace(/^[ \t]*\/\/ expo-assistant-functions AppFunctionConfiguration start[\s\S]*?^[ \t]*\/\/ expo-assistant-functions AppFunctionConfiguration end[ \t]*\n?/gm, "")
+		.replace(/^import androidx\.appfunctions\.service\.AppFunctionConfiguration[ \t]*\n/gm, "")
+		.replace(/^import expo\.modules\.appfunctions\.generated\.\w+Impl[ \t]*\n/gm, "")
+		.replace(/,\s*AppFunctionConfiguration\.Provider\b/g, "")
+		.replace(/:\s*AppFunctionConfiguration\.Provider\b/g, "");
 }
 
 function withMainApplicationMod(
@@ -503,22 +354,46 @@ function withMainApplicationMod(
 
 			try {
 				const contents = readFileSync(mainAppPath, "utf-8");
-				const functions = props.functions ?? [];
-				let patched = patchMainApplication(contents, functions);
+				let patched = patchMainApplication(contents);
 				patched = ensurePrewarmInMainApplication(
 					patched,
-					props.prewarmHeadlessOnLaunch !== false,
+					props.android?.prewarmHeadlessOnLaunch !== false,
 				);
 				if (patched !== contents) {
 					writeFileSync(mainAppPath, patched);
 				}
-			} catch {
-				// File not found or not writable — skip silently
+			} catch (error) {
+				throw new Error(`expo-assistant-functions: cannot update ${mainAppPath}: ${error}`);
 			}
 
 			return config;
 		},
 	]);
+}
+
+function validateAndroidOptions(props: AppFunctionsPluginProps): void {
+	const legacyKeys = [
+		"appDescription", "appfunctionsVersion", "category", "coldStartTimeoutMs",
+		"headlessTaskTimeoutMs", "invokeTimeoutMs", "kspVersion", "prewarmHeadlessOnLaunch",
+	];
+	for (const key of legacyKeys) {
+		if (Object.prototype.hasOwnProperty.call(props, key)) {
+			const destination = key === "category" ? "remove it (it is no longer supported)" : `move it to android.${key}`;
+			throw new Error(`expo-assistant-functions: ${key} is no longer supported at the top level; ${destination}`);
+		}
+	}
+	if (props.android?.appfunctionsVersion && props.android.appfunctionsVersion !== APPFUNCTIONS_VERSION) {
+		throw new Error("expo-assistant-functions requires android.appfunctionsVersion 1.0.0");
+	}
+	for (const fn of props.functions) {
+		if (Object.prototype.hasOwnProperty.call(fn, "accessLevel")) {
+			throw new Error(`expo-assistant-functions: move ${fn.name}.accessLevel to functions[].android.accessLevel`);
+		}
+		const access = fn.android?.accessLevel;
+		if (access !== "SELF" && access !== "SYSTEM" && access !== "ANDROID_TRUSTED") {
+			throw new Error(`Invalid functions[].android.accessLevel for ${fn.name}: ${access}; choose SELF, SYSTEM, or ANDROID_TRUSTED`);
+		}
+	}
 }
 
 const withAppFunctionsAndroid: ConfigPlugin<AppFunctionsPluginProps> = (
@@ -531,7 +406,6 @@ const withAppFunctionsAndroid: ConfigPlugin<AppFunctionsPluginProps> = (
 	modifiedConfig = withProjectBuildGradleMod(modifiedConfig, props);
 	modifiedConfig = withAppBuildGradleMod(modifiedConfig, props);
 	modifiedConfig = withAndroidManifestMod(modifiedConfig, props);
-	modifiedConfig = withPlatformAppFunctionServiceEnabled(modifiedConfig);
 	return modifiedConfig;
 };
 

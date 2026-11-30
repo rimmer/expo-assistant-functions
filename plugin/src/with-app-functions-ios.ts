@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import type { ConfigPlugin } from "expo/config-plugins";
 import { withDangerousMod } from "expo/config-plugins";
 import type { AppFunctionsPluginProps } from "./app-functions.types";
+import { generateAppFunctionsTypes } from "./with-generated-sources";
 
 const TEMPLATE_FILENAME = "ConcreteAppIntent.swift.template";
 
@@ -125,6 +126,7 @@ export const withAppFunctionsIos: ConfigPlugin<AppFunctionsPluginProps> = (
 		"ios",
 		(config) => {
 			const iosRoot = config.modRequest.platformProjectRoot;
+			generateAppFunctionsTypes(config.modRequest.projectRoot, functions);
 			const appIntentsDir = join(iosRoot, "AppIntents");
 
 			// Clean old generated files before regenerating

@@ -10,7 +10,7 @@ version = '0.1.0'
 android {
   namespace "expo.modules.appfunctions"
   defaultConfig {
-    compileSdk 36
+    compileSdk 37
     targetSdk 36
     versionCode 1
     versionName "0.0.11"
@@ -26,7 +26,6 @@ android {
 
 dependencies {
   compileOnly 'com.facebook.react:react-android'
-  implementation 'androidx.appfunctions:appfunctions:1.0.0-alpha08'
-  implementation 'androidx.appfunctions:appfunctions-service:1.0.0-alpha08'
+  implementation 'androidx.appfunctions:appfunctions:1.0.0'
   implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
 }

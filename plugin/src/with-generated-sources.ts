@@ -1,8 +1,8 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { AppFunctionsPluginProps } from "./app-functions.types";
-import { generateFunctionFile } from "./generate-app-functions-kotlin";
+import { generateServiceFile } from "./generate-app-functions-kotlin";
 import { generateTypesContent } from "./generate-app-functions-types";
 
 function findModuleSrcDir(projectRoot: string): string {
@@ -11,15 +11,11 @@ function findModuleSrcDir(projectRoot: string): string {
   return join(dirname(pkgPath), "src");
 }
 
-function toPascalCase(str: string): string {
-	return str.charAt(0).toUpperCase() + str.slice(1);
-}
-
 function generateAppMetadataXml(
 	projectRoot: string,
 	props: AppFunctionsPluginProps
 ): void {
-	const { functions, appDescription } = props;
+	const appDescription = props.android?.appDescription;
 
 	const resXmlDir = join(
 		projectRoot,
@@ -33,13 +29,11 @@ function generateAppMetadataXml(
 	mkdirSync(resXmlDir, { recursive: true });
 
 	const desc = appDescription ?? "App with AI-accessible functions";
-	const fnNames = functions.map((f) => f.name).join(", ");
-
-	const xml =
-		`<?xml version="1.0" encoding="utf-8"?>\n` +
-		"<app-description>\n" +
-		`    ${desc}. Available functions: ${fnNames || "none"}.\n` +
-		"</app-description>\n";
+	const escaped = desc.replace(/&/g, "&amp;").replace(/"/g, "&quot;")
+		.replace(/</g, "&lt;").replace(/>/g, "&gt;")
+		.replace(/\r/g, "&#13;").replace(/\n/g, "&#10;");
+	const xml = `<?xml version="1.0" encoding="utf-8"?>\n` +
+		`<AppFunctionAppMetadata xmlns:appfn="http://schemas.android.com/apk/androidx.appfunctions" appfn:instructions="${escaped}" />\n`;
 	writeFileSync(join(resXmlDir, "app_metadata.xml"), xml);
 }
 
@@ -51,11 +45,6 @@ function generateAppFunctionsKotlin(
 
 	generateAppMetadataXml(projectRoot, props);
 
-	if (!functions?.length) {
-		return;
-	}
-
-	const category = props.category ?? "app";
 	const generatedDir = join(
 		projectRoot,
 		"android",
@@ -69,16 +58,21 @@ function generateAppFunctionsKotlin(
 		"generated"
 	);
 
+	const service = functions.length ? generateServiceFile(functions) : null;
 	mkdirSync(generatedDir, { recursive: true });
-
-	for (const fn of functions) {
-		const content = generateFunctionFile(fn, category);
-		const filename = `${toPascalCase(fn.name)}.kt`;
-		writeFileSync(join(generatedDir, filename), content);
+	for (const file of readdirSync(generatedDir)) {
+		if (file.endsWith(".kt")) rmSync(join(generatedDir, file));
 	}
+	if (service) {
+		writeFileSync(join(generatedDir, "BaseExpoAppFunctionService.kt"), service);
+	}
+	generateAppFunctionsTypes(projectRoot, functions);
+}
 
-  // Write types to separate file (gitignored, for debugging/inspection)
-  // AND patch build/index.d.ts (what TypeScript actually resolves)
+function generateAppFunctionsTypes(
+	projectRoot: string,
+	functions: AppFunctionsPluginProps["functions"]
+): void {
   const tsContent = generateTypesContent(functions);
   if (tsContent) {
     const { readFileSync } = require("node:fs");
@@ -136,4 +130,4 @@ function generateAppFunctionsKotlin(
   }
 }
 
-export { generateAppFunctionsKotlin };
+export { generateAppFunctionsKotlin, generateAppFunctionsTypes };

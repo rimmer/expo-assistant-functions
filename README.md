@@ -22,12 +22,14 @@ Add to your `app.json`:
       [
         "expo-assistant-functions",
         {
-          "appDescription": "App description for AI assistants",
-          "category": "myapp",
+          "android": {
+            "appDescription": "App description for AI assistants"
+          },
           "functions": [
             {
               "name": "createProject",
               "description": "Creates a new project",
+              "android": { "accessLevel": "ANDROID_TRUSTED" },
               "parameters": [
                 {
                   "name": "projectName",
@@ -44,16 +46,18 @@ Add to your `app.json`:
 }
 ```
 
+Each function requires `android.accessLevel` (`SELF`, `SYSTEM`, or `ANDROID_TRUSTED`) for Android. Function names, descriptions, parameters, and return types are shared across platforms.
+
 ### Android Options (timeouts and prewarm)
 
-The plugin injects `<meta-data>` into `<application>` so the native module can read timeouts at runtime. The generated `@AppFunction` methods are **`suspend fun`**, executed by the Jetpack `androidx.appfunctions` on a coroutine — without blocking the main thread (the UI does not freeze while JS responds).
+The generated AndroidX App Functions 1.0 methods use `@AppFunctionDeclaration` and are `suspend fun` so JS calls do not block the main thread.
 
 | `app.json` option | Meta-data | Default | Description |
 |---|---|---|---|
-| `coldStartTimeoutMs` | `WAIT_FOR_MODULE_MS` | `60000` | Max time waiting for the native `AppFunctions` module (RN boot). |
-| `invokeTimeoutMs` | `INVOKE_TIMEOUT_MS` | `45000` | Max time until JS calls `handleFunctionResult` after `onFunctionCall`. |
-| `headlessTaskTimeoutMs` | `HEADLESS_TASK_TIMEOUT_MS` | `60000` | Timeout of `HeadlessJsTaskConfig` in `AppFunctionHeadlessService`. |
-| `prewarmHeadlessOnLaunch` | — | `true` | If `true`, the plugin inserts `AppFunctionHeadlessService.start(this)` in `MainApplication.onCreate` to warm the runtime before the first request. |
+| `android.coldStartTimeoutMs` | `WAIT_FOR_MODULE_MS` | `60000` | Max time waiting for the native `AppFunctions` module (RN boot). |
+| `android.invokeTimeoutMs` | `INVOKE_TIMEOUT_MS` | `45000` | Max time until JS calls `handleFunctionResult` after `onFunctionCall`. |
+| `android.headlessTaskTimeoutMs` | `HEADLESS_TASK_TIMEOUT_MS` | `60000` | Timeout of `HeadlessJsTaskConfig` in `AppFunctionHeadlessService`. |
+| `android.prewarmHeadlessOnLaunch` | — | `true` | Prewarms the React Native headless runtime after React Native initializes. |
 
 Example:
 
@@ -64,11 +68,12 @@ Example:
       [
         "expo-assistant-functions",
         {
-          "category": "myapp",
-          "prewarmHeadlessOnLaunch": true,
-          "coldStartTimeoutMs": 90000,
-          "invokeTimeoutMs": 45000,
-          "headlessTaskTimeoutMs": 90000,
+          "android": {
+            "prewarmHeadlessOnLaunch": true,
+            "coldStartTimeoutMs": 90000,
+            "invokeTimeoutMs": 45000,
+            "headlessTaskTimeoutMs": 90000
+          },
           "functions": []
         }
       ]
@@ -86,17 +91,15 @@ After `expo prebuild` and `expo run:android`, you can invoke a function directly
 ```bash
 adb shell "cmd app_function execute-app-function \
     --package com.your.package \
-    --function expo.modules.appfunctions.generated.CreateProjectImpl#createProject \
-    --parameters '{\"projectName\":[\"Project name\"]}'"
+    --function expo.modules.appfunctions.generated.BaseExpoAppFunctionService#createProject \
+    --parameters '{\"projectName\":\"Project name\"}'"
 ```
 
 | Parameter | Description |
 |---|---|
 | `--package` | App `applicationId` (usually `expo.android.package` in `app.json`) |
-| `--function` | `expo.modules.appfunctions.generated.{Name}PascalImpl#{name}camelCase` |
-| `--parameters` | JSON with key = parameter name, value = array with the value |
-
-> **Tip:** parameter values always go inside an array in JSON, even for a single value (e.g. `[\"text\"]`).
+| `--function` | The indexed ID, e.g. `expo.modules.appfunctions.generated.BaseExpoAppFunctionService#createProject` |
+| `--parameters` | JSON object keyed by parameter name |
 
 ### Architecture (suspend, non-blocking)
 
@@ -161,9 +164,12 @@ During `expo prebuild`, the config plugin:
 
 ## Requirements
 
-- Expo SDK 55+
-- Android 16 (API 36) for App Functions
+- Expo SDK 56+
+- Android App Functions builds: `compileSdk` 37+, `targetSdk` 36+, Android Gradle Plugin 9.1+
+- Android headless execution requires React Native's New Architecture (`ReactHost`)
 - iOS 16+ for App Intents
+
+After upgrading from alpha08, rerun `expo prebuild` and rebuild the app. Remove manual alpha-era service declarations and dependencies. Each function requires an explicit `android.accessLevel`.
 
 ## Testing on Android (terminal / ADB)
 
