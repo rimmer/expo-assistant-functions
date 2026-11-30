@@ -16,6 +16,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json && tsc -p plugin/tsconfig.json",
+    "prepare": "npm run build",
     "build:watch": "tsc -p tsconfig.json -w & tsc -p plugin/tsconfig.json -w",
     "postbuild": "",
     "prepublishOnly": "npm run build",
