@@ -46,15 +46,14 @@
   },
   "author": "",
   "license": "MIT",
-  "dependencies": {
-    "expo-modules-core": "^56.0.0"
-  },
   "peerDependencies": {
-    "expo": ">=56.0.0"
+    "expo": ">=56.0.0",
+    "expo-modules-core": ">=56.0.0"
   },
   "devDependencies": {
     "@expo/config-plugins": ">=56.0.0",
     "@types/node": "^22.13.14",
+    "expo-modules-core": "^56.0.0",
     "typescript": "^5"
   }
 }

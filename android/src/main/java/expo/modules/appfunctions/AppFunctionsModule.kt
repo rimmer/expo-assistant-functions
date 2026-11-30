@@ -1,6 +1,7 @@
 package expo.modules.appfunctions
 
 import android.content.Context
+import android.os.PowerManager
 import androidx.appfunctions.AppFunctionAppUnknownException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -26,6 +27,9 @@ class AppFunctionsModule : Module() {
         )
         private val pendingCalls = ConcurrentHashMap<String, PendingCall>()
         private val activeInvocations = AtomicInteger()
+
+        private const val WAKE_LOCK_TAG = "expo:appFunctionInvoke"
+        private const val WAKE_LOCK_GRACE_MS = 5_000L
 
         @JvmStatic
         fun isReady(): Boolean = synchronized(lifecycleLock) {
@@ -54,18 +58,36 @@ class AppFunctionsModule : Module() {
             params: Map<String, Any?>,
         ): String {
             activeInvocations.incrementAndGet()
+            val app = context.applicationContext
+            val waitMs = ExpoAssistantFunctionsConfig.waitForModuleMs(app)
+            // Cold start plus the request may outlive the caller's foreground
+            // window; keep the CPU awake for both so the headless JS task can
+            // answer. The timeout bounds the lock even if release is missed.
+            val wakeLock =
+                runCatching {
+                    app.getSystemService(PowerManager::class.java)
+                        ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
+                        ?.apply {
+                            acquire(
+                                waitMs +
+                                    ExpoAssistantFunctionsConfig.invokeTimeoutMs(app) +
+                                    WAKE_LOCK_GRACE_MS,
+                            )
+                        }
+                }.getOrNull()
             try {
-                val app = context.applicationContext
                 // A live React instance can still be headless; start a task for
                 // every invocation without launching an Activity or Android service.
                 AppFunctionHeadlessService.start(app)
 
-                val waitMs = ExpoAssistantFunctionsConfig.waitForModuleMs(app)
                 val module = awaitReady(waitMs)
                     ?: return """{"error":{"code":"APP_STARTING","message":"App is still starting. Please retry in a few seconds."}}"""
 
                 return module.invokeFunctionAsync(name, params, app)
             } finally {
+                if (wakeLock?.isHeld == true) {
+                    wakeLock.release()
+                }
                 activeInvocations.decrementAndGet()
             }
         }
