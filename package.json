@@ -40,6 +40,7 @@
     "siri",
     "shortcuts"
   ],
+  "homepage": "https://github.com/saymondamasio/expo-assistant-functions",
   "repository": {
     "type": "git",
     "url": "https://github.com/saymondamasio/expo-assistant-functions.git"
