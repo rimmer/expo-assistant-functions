@@ -60,6 +60,14 @@ function validate(functions: FunctionDefinition[]): FunctionDefinition[] {
 		if (ios.authenticationPolicy !== undefined && !["requiresLocalDeviceAuthentication", "alwaysAllowed"].includes(ios.authenticationPolicy)) {
 			throw new Error(`${context}: invalid ios.authenticationPolicy`);
 		}
+		if (ios.openAppWhenRun !== undefined && typeof ios.openAppWhenRun !== "boolean") {
+			throw new Error(`${context}: ios.openAppWhenRun must be a boolean`);
+		}
+		for (const key of ["title", "shortTitle"] as const) {
+			if (ios[key] !== undefined && (typeof ios[key] !== "string" || !ios[key].trim())) {
+				throw new Error(`${context}: ios.${key} must be a nonempty string`);
+			}
+		}
 		if (ios.systemImageName !== undefined && (typeof ios.systemImageName !== "string" || !ios.systemImageName.trim())) {
 			throw new Error(`${context}: ios.systemImageName must be a nonempty string`);
 		}
@@ -104,9 +112,10 @@ function generateSwift(functions: FunctionDefinition[], projectRoot: string): st
             startHost: { try ExpoAssistantIntentRuntime.start() }` : "",
 			TYPE_NAME: `ExpoAssistantIntent_${fn.name}`,
 			INTENT_NAME: swiftString(fn.name),
-			INTENT_TITLE: swiftString(fn.name.charAt(0).toUpperCase() + fn.name.slice(1).replace(/([A-Z])/g, " $1")),
+			INTENT_TITLE: swiftString(fn.ios!.title ?? (fn.name.charAt(0).toUpperCase() + fn.name.slice(1).replace(/([A-Z])/g, " $1"))),
 			INTENT_DESCRIPTION: swiftString(fn.description ?? fn.name),
 			AUTHENTICATION_POLICY: fn.ios!.authenticationPolicy ?? "requiresLocalDeviceAuthentication",
+			OPEN_APP_WHEN_RUN: fn.ios!.openAppWhenRun ? "    static let openAppWhenRun = true\n" : "",
 			PARAMETERS: parameters.map((param) =>
 				`    @Parameter(title: ${swiftString(param.description ?? param.name)})\n    var ${param.name}: ${swiftType(param.type, param.name)}${param.required === false ? "?" : ""}`
 			).join("\n\n"),
@@ -145,7 +154,7 @@ private enum ExpoAssistantIntentRuntime {
 			const parts = phrase.split("{applicationName}").map((part) => swiftString(part).slice(1, -1));
 			return `                "${parts.join("\\(.applicationName)")}"`;
 		}).join(",\n");
-		return `        AppShortcut(\n            intent: ExpoAssistantIntent_${fn.name}(),\n            phrases: [\n${phrases}\n            ],\n            shortTitle: ${swiftString(fn.name)},\n            systemImageName: ${swiftString(fn.ios!.systemImageName ?? "app")}\n        )`;
+		return `        AppShortcut(\n            intent: ExpoAssistantIntent_${fn.name}(),\n            phrases: [\n${phrases}\n            ],\n            shortTitle: ${swiftString(fn.ios!.shortTitle ?? fn.name)},\n            systemImageName: ${swiftString(fn.ios!.systemImageName ?? "app")}\n        )`;
 	}).join("\n");
 	const imports = `import AppIntents\nimport Foundation\n#if compiler(>=6.0)\ninternal import ExpoAppIntents\n${supportsHeadlessHost ? "internal import Expo\n" : ""}#else\nimport ExpoAppIntents\n${supportsHeadlessHost ? "import Expo\n" : ""}#endif\n${supportsHeadlessHost ? "import React\nimport UIKit\n" : ""}`;
 	return `${MARKER}\n${imports}\n${hostRuntime}\n${intents.join("\n\n")}\n\n@available(iOS 16.0, *)\nstruct ExpoAssistantShortcutsProvider: AppShortcutsProvider {\n    static var appShortcuts: [AppShortcut] {\n${shortcuts}\n    }\n}\n`;

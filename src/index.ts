@@ -27,10 +27,16 @@ export interface FunctionDefinition {
 	ios?: {
 		/** Defaults to requiring local device authentication. */
 		authenticationPolicy?: "requiresLocalDeviceAuthentication" | "alwaysAllowed";
+		/** Bring the app to the foreground before running this intent. Defaults to false. */
+		openAppWhenRun?: boolean;
 		/** 1–10 invocation phrases, each containing {applicationName}. */
 		phrases: string[];
+		/** Display title for the App Shortcut. Defaults to the function name. */
+		shortTitle?: string;
 		/** SF Symbols name for the App Shortcut icon. Defaults to "app". */
 		systemImageName?: string;
+		/** Display title for the App Intent. Defaults to the generated title. */
+		title?: string;
 	};
 	description?: string;
 	name: string;

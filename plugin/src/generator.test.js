@@ -182,6 +182,49 @@ test('iOS rejects non-string and blank shortcut icons', () => {
   }
 });
 
+test('iOS foreground and display names are per function without changing identifiers or defaults', async (t) => {
+  const root = fixture(t);
+  const props = { functions: [
+    { name: 'openDoor', ios: { phrases: ['Open {applicationName}'], openAppWhenRun: true, title: 'Open "door" \\(value)\n\t\u0001', shortTitle: 'Go "now" \\(value)\n\t\u0002', systemImageName: 'door.open' } },
+    { name: 'defaultAction', ios: { phrases: ['Run {applicationName}'] } },
+    { name: 'backgroundAction', ios: { phrases: ['Run {applicationName}'], openAppWhenRun: false, title: 'Background', shortTitle: 'Run' } },
+  ] };
+  await runXcode(platformConfig(props), root, xcodeFixture());
+  const swift = fs.readFileSync(path.join(root, 'ios/AppIntents/ExpoAssistantFunctions.generated.swift'), 'utf8');
+  const foreground = swift.split('struct ExpoAssistantIntent_openDoor: AppIntent {')[1].split('\n}')[0];
+  const defaultIntent = swift.split('struct ExpoAssistantIntent_defaultAction: AppIntent {')[1].split('\n}')[0];
+  const background = swift.split('struct ExpoAssistantIntent_backgroundAction: AppIntent {')[1].split('\n}')[0];
+  assert.ok(foreground.includes('static let intentName = "openDoor"'));
+  assert.ok(foreground.includes('static let openAppWhenRun = true'));
+  assert.ok(foreground.includes('static let title: LocalizedStringResource = "Open \\"door\\" \\\\(value)\\n\\t\\u{1}"'));
+  assert.ok(defaultIntent.includes('static let intentName = "defaultAction"'));
+  assert.ok(defaultIntent.includes('static let title: LocalizedStringResource = "Default Action"'));
+  assert.doesNotMatch(defaultIntent, /openAppWhenRun/);
+  assert.doesNotMatch(background, /openAppWhenRun/);
+  assert.ok(background.includes('static let title: LocalizedStringResource = "Background"'));
+  assert.ok(swift.includes('intent: ExpoAssistantIntent_openDoor(),'));
+  assert.ok(swift.includes('shortTitle: "Go \\"now\\" \\\\(value)\\n\\t\\u{2}",\n            systemImageName: "door.open"'));
+  assert.match(swift, /shortTitle: "defaultAction",\s+systemImageName: "app"/);
+  assert.match(swift, /shortTitle: "Run",\s+systemImageName: "app"/);
+});
+
+test('iOS rejects invalid foreground and display name options', () => {
+  for (const key of ['title', 'shortTitle']) {
+    for (const value of [null, 0, false, {}, [], '', ' \t\n']) {
+      assert.throws(
+        () => platformConfig({ functions: [{ name: 'read', ios: { phrases: ['Read {applicationName}'], [key]: value } }] }),
+        new RegExp(`iOS function "read": ios\\.${key} must be a nonempty string`)
+      );
+    }
+  }
+  for (const openAppWhenRun of [null, 0, 1, 'true', {}, []]) {
+    assert.throws(
+      () => platformConfig({ functions: [{ name: 'read', ios: { phrases: ['Read {applicationName}'], openAppWhenRun } }] }),
+      /iOS function "read": ios\.openAppWhenRun must be a boolean/
+    );
+  }
+});
+
 test('iOS removes a stale owned target entry when its generated file was deleted', async (t) => {
   const root = fixture(t);
   const project = xcodeFixture();

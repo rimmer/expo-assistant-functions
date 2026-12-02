@@ -3,7 +3,7 @@ struct ${TYPE_NAME}: AppIntent {
     static let intentName = ${INTENT_NAME}
     static let title: LocalizedStringResource = ${INTENT_TITLE}
     static let description = IntentDescription(${INTENT_DESCRIPTION})
-    static let authenticationPolicy: IntentAuthenticationPolicy = .${AUTHENTICATION_POLICY}
+${OPEN_APP_WHEN_RUN}    static let authenticationPolicy: IntentAuthenticationPolicy = .${AUTHENTICATION_POLICY}
 
 ${PARAMETERS}
     @MainActor
