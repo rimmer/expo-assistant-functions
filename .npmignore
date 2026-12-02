@@ -4,5 +4,4 @@ tsconfig.json
 plugin/tsconfig.json
 .gitignore
 node_modules
-android/build/
 bun.lock

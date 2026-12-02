@@ -12,7 +12,8 @@
     "app.plugin.js",
     "expo-module.config.json",
     "ios/",
-    "android/"
+    "android/build.gradle",
+    "android/src/"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json && tsc -p plugin/tsconfig.json",
