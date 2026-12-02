@@ -60,6 +60,9 @@ function validate(functions: FunctionDefinition[]): FunctionDefinition[] {
 		if (ios.authenticationPolicy !== undefined && !["requiresLocalDeviceAuthentication", "alwaysAllowed"].includes(ios.authenticationPolicy)) {
 			throw new Error(`${context}: invalid ios.authenticationPolicy`);
 		}
+		if (ios.systemImageName !== undefined && (typeof ios.systemImageName !== "string" || !ios.systemImageName.trim())) {
+			throw new Error(`${context}: ios.systemImageName must be a nonempty string`);
+		}
 		if (!Array.isArray(ios.phrases) || ios.phrases.length < 1 || ios.phrases.length > 10 ||
 			ios.phrases.some((phrase) => typeof phrase !== "string" || !phrase.trim() || !phrase.includes("{applicationName}"))) {
 			throw new Error(`${context}: ios.phrases must contain 1–10 nonempty phrases, each including {applicationName}`);
@@ -142,7 +145,7 @@ private enum ExpoAssistantIntentRuntime {
 			const parts = phrase.split("{applicationName}").map((part) => swiftString(part).slice(1, -1));
 			return `                "${parts.join("\\(.applicationName)")}"`;
 		}).join(",\n");
-		return `        AppShortcut(\n            intent: ExpoAssistantIntent_${fn.name}(),\n            phrases: [\n${phrases}\n            ],\n            shortTitle: ${swiftString(fn.name)},\n            systemImageName: "app"\n        )`;
+		return `        AppShortcut(\n            intent: ExpoAssistantIntent_${fn.name}(),\n            phrases: [\n${phrases}\n            ],\n            shortTitle: ${swiftString(fn.name)},\n            systemImageName: ${swiftString(fn.ios!.systemImageName ?? "app")}\n        )`;
 	}).join("\n");
 	const imports = `import AppIntents\nimport Foundation\n#if compiler(>=6.0)\ninternal import ExpoAppIntents\n${supportsHeadlessHost ? "internal import Expo\n" : ""}#else\nimport ExpoAppIntents\n${supportsHeadlessHost ? "import Expo\n" : ""}#endif\n${supportsHeadlessHost ? "import React\nimport UIKit\n" : ""}`;
 	return `${MARKER}\n${imports}\n${hostRuntime}\n${intents.join("\n\n")}\n\n@available(iOS 16.0, *)\nstruct ExpoAssistantShortcutsProvider: AppShortcutsProvider {\n    static var appShortcuts: [AppShortcut] {\n${shortcuts}\n    }\n}\n`;

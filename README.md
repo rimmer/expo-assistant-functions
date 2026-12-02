@@ -30,7 +30,10 @@ Add to your `app.json`:
               "name": "createProject",
               "description": "Creates a new project",
               "android": { "accessLevel": "ANDROID_TRUSTED" },
-              "ios": { "phrases": ["Create a project in {applicationName}"] },
+              "ios": {
+                "phrases": ["Create a project in {applicationName}"],
+                "systemImageName": "folder.badge.plus"
+              },
               "parameters": [
                 {
                   "name": "projectName",
@@ -50,6 +53,8 @@ Add to your `app.json`:
 Each function requires `android.accessLevel` (`SELF`, `SYSTEM`, or `ANDROID_TRUSTED`) for Android. Function names, descriptions, parameters, and return types are shared across platforms.
 
 For iOS, add `ios.phrases` to each function you want to expose as an App Intent and App Shortcut; omit `ios` to leave it unexposed. Provide 1–10 explicit phrases, each containing `{applicationName}`. Up to 10 functions can opt in. iOS supports string, number, boolean, and enum parameters and return types (enums are treated as strings), not objects; function and parameter names must be safe identifiers.
+
+Set `ios.systemImageName` to an SF Symbols name to choose the shortcut icon. It defaults to `app` when omitted.
 
 `ios.authenticationPolicy` defaults to `requiresLocalDeviceAuthentication`; `alwaysAllowed` is an explicit, less restrictive opt-in. Local authentication is not authorization at the point of a side effect, and iOS has no Android `SYSTEM` access-level equivalent.
 

@@ -29,6 +29,8 @@ export interface FunctionDefinition {
 		authenticationPolicy?: "requiresLocalDeviceAuthentication" | "alwaysAllowed";
 		/** 1–10 invocation phrases, each containing {applicationName}. */
 		phrases: string[];
+		/** SF Symbols name for the App Shortcut icon. Defaults to "app". */
+		systemImageName?: string;
 	};
 	description?: string;
 	name: string;

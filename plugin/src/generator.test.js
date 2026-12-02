@@ -159,6 +159,29 @@ test('iOS opt-in generates escaped shortcuts, app target membership, and safely 
   assert.equal(fs.readFileSync(path.join(dir, 'Mine.swift'), 'utf8'), 'user code');
 });
 
+test('iOS shortcuts use per-function icons, default to app, and escape Swift strings', async (t) => {
+  const root = fixture(t);
+  const props = { functions: [
+    { name: 'custom', ios: { phrases: ['Open {applicationName}'], systemImageName: 'door.left.hand.open' } },
+    { name: 'defaultIcon', ios: { phrases: ['Open {applicationName}'] } },
+    { name: 'escaped', ios: { phrases: ['Open {applicationName}'], systemImageName: ' icon"\\(value)\n\t\u0001 ' } },
+  ] };
+  await runXcode(platformConfig(props), root, xcodeFixture());
+  const swift = fs.readFileSync(path.join(root, 'ios/AppIntents/ExpoAssistantFunctions.generated.swift'), 'utf8');
+  assert.match(swift, /shortTitle: "custom",\s+systemImageName: "door\.left\.hand\.open"/);
+  assert.match(swift, /shortTitle: "defaultIcon",\s+systemImageName: "app"/);
+  assert.ok(swift.includes('shortTitle: "escaped",\n            systemImageName: " icon\\"\\\\(value)\\n\\t\\u{1} "'));
+});
+
+test('iOS rejects non-string and blank shortcut icons', () => {
+  for (const systemImageName of [null, 0, false, {}, [], '', ' \t\n']) {
+    assert.throws(
+      () => platformConfig({ functions: [{ name: 'read', ios: { phrases: ['Read {applicationName}'], systemImageName } }] }),
+      /iOS function "read": ios\.systemImageName must be a nonempty string/
+    );
+  }
+});
+
 test('iOS removes a stale owned target entry when its generated file was deleted', async (t) => {
   const root = fixture(t);
   const project = xcodeFixture();
