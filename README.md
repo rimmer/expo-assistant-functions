@@ -59,6 +59,8 @@ For iOS, add `ios.phrases` to each function you want to expose as an App Intent 
 
 Use `"returns": { "type": "string[]" }` for a native list of strings on iOS and Android. The JavaScript handler must return a string array, including `[]` for an empty list.
 
+On iOS, string-array results retain their native list value for Shortcuts and also provide Siri with a dialog: nonempty lists are formatted using the device locale, and empty lists say “No results.” Siri controls the final visual and spoken presentation, so a dialog does not guarantee a particular list UI. The empty-result text is English by default; localize it in the app if needed.
+
 Set `ios.systemImageName` to an SF Symbols name to choose the shortcut icon. It defaults to `app` when omitted.
 
 Use `ios.title` for the App Intent title and `ios.shortTitle` for the App Shortcut title. They default to the title derived from the function name and the function name, respectively; changing either does not change the function identifier. Set `ios.openAppWhenRun` to `true` to have the system open the app for the intent. It defaults to `false`. A handler may start while the app is transitioning to the foreground (`AppState` can be `inactive`); wait for `active` if the operation requires it.
@@ -175,7 +177,7 @@ On iOS, register handlers at module scope using `on` or `registerHeadlessHandler
 
 Handlers receive a `signal` and `isValid()` for cancellation-aware work. Check validity before side effects, but do not use that check as an authorization or atomicity guarantee: cancellation can race with the effect. For sensitive operations such as opening a door, the consuming app must enforce its own authorization atomically at the actual native side effect or on the server. This package does not provide an atomic side-effect guard.
 
-On iOS, thrown JavaScript errors preserve `code` and JSON-serializable `details` in `NSError.userInfo` as `ExpoAppIntentsCode` and `ExpoAppIntentsDetails`; the message is the localized description. If details cannot be serialized, the code and message are retained without them.
+On iOS, thrown JavaScript errors preserve `code` and JSON-serializable `details` in `NSError.userInfo` as `ExpoAppIntentsCode` and `ExpoAppIntentsDetails`; the message is both the localized description and the user-facing App Intent error resource. Provide an appropriately localized, safe-to-display message: the package does not translate dynamic JavaScript messages, and Siri controls how errors are presented. If details cannot be serialized, the code and message are retained without them.
 
 ## How it works
 

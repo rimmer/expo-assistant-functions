@@ -35,6 +35,11 @@ public struct AppIntentBridgeError: LocalizedError {
     public var errorDescription: String? { message }
 }
 
+@available(iOS 16.0, *)
+extension AppIntentBridgeError: CustomLocalizedStringResourceConvertible {
+    public var localizedStringResource: LocalizedStringResource { "\(message)" }
+}
+
 extension AppIntentBridgeError: CustomNSError {
     public static var errorDomain: String { "ExpoAppIntents.AppIntentBridgeError" }
     public var errorCode: Int { 1 }

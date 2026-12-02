@@ -123,9 +123,9 @@ function generateSwift(functions: FunctionDefinition[], projectRoot: string): st
 				? `        if let value = self.${param.name} { parameters[${swiftString(param.name)}] = value }`
 				: `        parameters[${swiftString(param.name)}] = self.${param.name}`
 			).join("\n"),
-			RESULT_SIGNATURE: resultType ? `some IntentResult & ReturnsValue<${resultType}>` : "some IntentResult",
+			RESULT_SIGNATURE: resultType ? `some IntentResult & ReturnsValue<${resultType}>${resultType === "[String]" ? " & ProvidesDialog" : ""}` : "some IntentResult",
 			RESULT_BODY: resultType
-				? `        guard let value = rawResult["value"] as? ${resultType} else {\n            throw NSError(domain: "ExpoAssistantFunctions", code: 1, userInfo: [NSLocalizedDescriptionKey: "Function returned an invalid result"])\n        }\n        return .result(value: value)`
+				? `        guard let value = rawResult["value"] as? ${resultType} else {\n            throw NSError(domain: "ExpoAssistantFunctions", code: 1, userInfo: [NSLocalizedDescriptionKey: "Function returned an invalid result"])\n        }\n${resultType === "[String]" ? `        let dialog: IntentDialog = value.isEmpty ? "No results." : "\\(ListFormatter.localizedString(byJoining: value))"\n        return .result(value: value, dialog: dialog)` : "        return .result(value: value)"}`
 				: "        _ = rawResult\n        return .result()",
 		};
 		return template.replace(/\$\{([A-Z_]+)\}/g, (_match, key: string) => replacements[key]);
