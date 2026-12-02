@@ -159,6 +159,28 @@ test('iOS opt-in generates escaped shortcuts, app target membership, and safely 
   assert.equal(fs.readFileSync(path.join(dir, 'Mine.swift'), 'utf8'), 'user code');
 });
 
+test('iOS generates strict string array returns without changing scalar returns', async (t) => {
+  const root = fixture(t);
+  const ios = { phrases: ['Read {applicationName}'] };
+  const props = { functions: [
+    { name: 'readNames', ios, returns: { type: 'string[]' } },
+    { name: 'readName', ios, returns: { type: 'string' } },
+  ] };
+  await runXcode(platformConfig(props), root, xcodeFixture());
+  const swift = fs.readFileSync(path.join(root, 'ios/AppIntents/ExpoAssistantFunctions.generated.swift'), 'utf8');
+  assert.match(swift, /ReturnsValue<\[String\]>/);
+  assert.match(swift, /guard let value = rawResult\["value"\] as\? \[String\] else \{\s+throw NSError/);
+  assert.match(swift, /ReturnsValue<String>/);
+  assert.match(swift, /guard let value = rawResult\["value"\] as\? String else \{\s+throw NSError/);
+  await runDangerous(platformConfig(props), 'ios', root);
+  const types = fs.readFileSync(path.join(root, 'node_modules/expo-assistant-functions/build/expo-assistant-functions.d.ts'), 'utf8');
+  assert.match(types, /readNames: \{ params: Record<string, never>; result: string\[\] \}/);
+  assert.match(types, /readName: \{ params: Record<string, never>; result: unknown \}/);
+  assert.throws(() => platformConfig({ functions: [
+    { name: 'invalid', ios, parameters: [{ name: 'names', type: 'string[]' }] },
+  ] }), /unsupported iOS type "string\[\]"/);
+});
+
 test('iOS shortcuts use per-function icons, default to app, and escape Swift strings', async (t) => {
   const root = fixture(t);
   const props = { functions: [

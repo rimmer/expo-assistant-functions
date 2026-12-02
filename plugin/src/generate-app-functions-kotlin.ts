@@ -18,13 +18,16 @@ function kdocText(value: string): string {
 
 function generateFunction(fn: FunctionDefinition): string {
 	const params = fn.parameters ?? [];
+	const returnsStringArray = fn.returns?.type === "string[]";
 	const docs = [
 		`     * ${kdocText(fn.description ?? fn.name)}`,
 		...params.filter((p) => p.description).map((p) =>
 			`     * @param ${p.name} ${kdocText(p.description as string)}`),
-		...(fn.returns?.description ? [`     * @return The result as JSON: ${kdocText(fn.returns.description)}`] : [
-			"     * @return The result encoded as JSON.",
-		]),
+		...(returnsStringArray
+			? [fn.returns?.description ? `     * @return ${kdocText(fn.returns.description)}` : "     * @return The result as a list of strings."]
+			: fn.returns?.description ? [`     * @return The result as JSON: ${kdocText(fn.returns.description)}`] : [
+				"     * @return The result encoded as JSON.",
+			]),
 	].join("\n");
 	const declarations = params.map((p) => {
 		const annotation = p.type === "enum" && p.values?.length
@@ -44,7 +47,7 @@ ${docs}
     @AppFunctionAccessLevel(level = AppFunctionMetadata.ACCESS_LEVEL_${access}, isCompatEnforcementEnabled = true)
     suspend fun ${fn.name}(
 ${declarations}
-    ): String = AppFunctionsModule.invokeForAppFunction(
+    ): ${returnsStringArray ? "List<String>" : "String"} = AppFunctionsModule.${returnsStringArray ? "invokeForStringArrayAppFunction" : "invokeForAppFunction"}(
         applicationContext, ${kotlinString(fn.name)}, ${entries ? `mapOf(${entries})` : "emptyMap()"}
     )`;
 }

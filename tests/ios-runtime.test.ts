@@ -45,6 +45,23 @@ test.each(["setFunctionHandler", "addFunctionListener"] as const)(
   },
 );
 
+test("iOS forwards array results unchanged for native type validation", async () => {
+  const results: Array<[string, unknown]> = [
+    ["names", ["Alice", "Bob"]],
+    ["empty", []],
+    ["mixed", ["Alice", 1]],
+    ["scalar", "Alice"],
+  ];
+  for (const [id, value] of results) {
+    bridge.on(id, async () => value);
+    call(id, id);
+  }
+  await nextTurn();
+  for (const [id, value] of results) {
+    expect(completed.find((result) => result.id === id)?.value).toEqual({ value });
+  }
+});
+
 test("iOS reports the original error when details cannot be serialized", async () => {
   const circular: { self?: unknown } = {};
   circular.self = circular;

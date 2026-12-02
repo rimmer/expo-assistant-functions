@@ -45,7 +45,8 @@ function generateFunctionMap(functions: FunctionDefinition[]): string {
         (fn.parameters?.length ?? 0) > 0
           ? `${toPascalCase(fn.name)}Params`
           : "Record<string, never>";
-      return `  ${fn.name}: { params: ${paramsType}; result: unknown }`;
+      const resultType = fn.returns?.type === "string[]" ? "string[]" : "unknown";
+      return `  ${fn.name}: { params: ${paramsType}; result: ${resultType} }`;
     })
     .join(";\n");
 

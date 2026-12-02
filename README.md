@@ -55,7 +55,9 @@ Add to your `app.json`:
 
 Each function requires `android.accessLevel` (`SELF`, `SYSTEM`, or `ANDROID_TRUSTED`) for Android. Function names, descriptions, parameters, and return types are shared across platforms.
 
-For iOS, add `ios.phrases` to each function you want to expose as an App Intent and App Shortcut; omit `ios` to leave it unexposed. Provide 1–10 explicit phrases, each containing `{applicationName}`. Up to 10 functions can opt in. iOS supports string, number, boolean, and enum parameters and return types (enums are treated as strings), not objects; function and parameter names must be safe identifiers.
+For iOS, add `ios.phrases` to each function you want to expose as an App Intent and App Shortcut; omit `ios` to leave it unexposed. Provide 1–10 explicit phrases, each containing `{applicationName}`. Up to 10 functions can opt in. iOS supports string, number, boolean, and enum parameters and return types (enums are treated as strings), and string-array return types; function and parameter names must be safe identifiers.
+
+Use `"returns": { "type": "string[]" }` for a native list of strings on iOS and Android. The JavaScript handler must return a string array, including `[]` for an empty list.
 
 Set `ios.systemImageName` to an SF Symbols name to choose the shortcut icon. It defaults to `app` when omitted.
 

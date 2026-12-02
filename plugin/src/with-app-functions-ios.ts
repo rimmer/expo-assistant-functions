@@ -85,7 +85,7 @@ function validate(functions: FunctionDefinition[]): FunctionDefinition[] {
 			params.add(param.name);
 			swiftType(param.type, `${context} parameter "${param.name}"`);
 		}
-		if (fn.returns) swiftType(fn.returns.type, `${context} return`);
+		if (fn.returns && fn.returns.type !== "string[]") swiftType(fn.returns.type, `${context} return`);
 	}
 	return selected;
 }
@@ -106,7 +106,7 @@ function generateSwift(functions: FunctionDefinition[], projectRoot: string): st
 	const supportsHeadlessHost = Number(major[1]) >= 58;
 	const intents = functions.map((fn) => {
 		const parameters = fn.parameters ?? [];
-		const resultType = fn.returns && swiftType(fn.returns.type, `iOS function "${fn.name}" return`);
+		const resultType = fn.returns && (fn.returns.type === "string[]" ? "[String]" : swiftType(fn.returns.type, `iOS function "${fn.name}" return`));
 		const replacements: Record<string, string> = {
 			HOST_ARGUMENT: supportsHeadlessHost ? `,
             startHost: { try ExpoAssistantIntentRuntime.start() }` : "",

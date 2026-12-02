@@ -7,6 +7,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -106,6 +107,29 @@ class AppFunctionsModule : Module() {
             return when (result) {
                 is String -> JSONObject.quote(result)
                 else -> result.toString()
+            }
+        }
+
+        @JvmStatic
+        suspend fun invokeForStringArrayAppFunction(
+            context: Context,
+            name: String,
+            params: Map<String, Any?>,
+        ): List<String> {
+            val envelope = JSONObject(invokeFromAppFunction(context, name, params))
+            if (envelope.has("error")) {
+                throw AppFunctionAppUnknownException(envelope.getJSONObject("error").toString())
+            }
+            val result = envelope.opt("result")
+            if (result !is JSONArray) {
+                throw AppFunctionAppUnknownException("Expected a string array result")
+            }
+            return List(result.length()) { index ->
+                val value = result.get(index)
+                if (value !is String) {
+                    throw AppFunctionAppUnknownException("Expected a string at result index $index")
+                }
+                value
             }
         }
 

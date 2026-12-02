@@ -17,6 +17,7 @@ export interface FunctionParameter {
 
 export interface FunctionReturn {
 	description?: string;
+	/** Use "string[]" for a native list of strings on iOS and Android. */
 	type: string;
 }
 
