@@ -30,6 +30,7 @@ Add to your `app.json`:
               "name": "createProject",
               "description": "Creates a new project",
               "android": { "accessLevel": "ANDROID_TRUSTED" },
+              "ios": { "phrases": ["Create a project in {applicationName}"] },
               "parameters": [
                 {
                   "name": "projectName",
@@ -47,6 +48,12 @@ Add to your `app.json`:
 ```
 
 Each function requires `android.accessLevel` (`SELF`, `SYSTEM`, or `ANDROID_TRUSTED`) for Android. Function names, descriptions, parameters, and return types are shared across platforms.
+
+For iOS, add `ios.phrases` to each function you want to expose as an App Intent and App Shortcut; omit `ios` to leave it unexposed. Provide 1–10 explicit phrases, each containing `{applicationName}`. Up to 10 functions can opt in. iOS supports string, number, boolean, and enum parameters and return types (enums are treated as strings), not objects; function and parameter names must be safe identifiers.
+
+`ios.authenticationPolicy` defaults to `requiresLocalDeviceAuthentication`; `alwaysAllowed` is an explicit, less restrictive opt-in. Local authentication is not authorization at the point of a side effect, and iOS has no Android `SYSTEM` access-level equivalent.
+
+When upgrading an existing iOS project, review any legacy `AppIntents/<function>.swift` files and their Xcode target membership before prebuilding. Preserve handwritten changes and remove obsolete generated sources and their membership; the plugin will not delete files it cannot identify as its own.
 
 ### Android Options (timeouts and prewarm)
 
@@ -147,10 +154,16 @@ Or per function:
 ```ts
 import { on } from "expo-assistant-functions";
 
-on("createProject", async ({ projectName }) => {
+on("createProject", async ({ params }) => {
   return { success: true };
 });
 ```
+
+On iOS, register handlers at module scope using `on` or `registerHeadlessHandlers`. If the JavaScript runtime is absent, Expo SDK 58+ starts the React host without creating a root view; this requires an app delegate conforming to `ExpoReactNativeFactoryProvider` with an initialized factory. If the provider or factory is unavailable, or on SDK 56 and 57, a cold invocation fails with `RUNTIME_UNAVAILABLE`. Invocations wait up to 25 seconds for JavaScript handlers after startup; cancellation or timeout invalidates the call. Cold-start behavior requires device verification.
+
+Handlers receive a `signal` and `isValid()` for cancellation-aware work. Check validity before side effects, but do not use that check as an authorization or atomicity guarantee: cancellation can race with the effect. For sensitive operations such as opening a door, the consuming app must enforce its own authorization atomically at the actual native side effect or on the server. This package does not provide an atomic side-effect guard.
+
+On iOS, thrown JavaScript errors preserve `code` and JSON-serializable `details` in `NSError.userInfo` as `ExpoAppIntentsCode` and `ExpoAppIntentsDetails`; the message is the localized description. If details cannot be serialized, the code and message are retained without them.
 
 ## How it works
 
@@ -158,7 +171,7 @@ During `expo prebuild`, the config plugin:
 
 1. Reads function definitions from `app.json`
 2. Generates Kotlin files for Android (KSP + `androidx.appfunctions`) with `suspend fun` that call the Expo module directly
-3. Generates Swift files for iOS (`AppIntents`)
+3. Generates Swift files for opted-in iOS functions (`AppIntents`)
 4. Registers `AppFunctionHeadlessService` (cold start) and timeout meta-data
 5. Modifies `build.gradle` (Android) to include KSP + App Functions dependencies
 

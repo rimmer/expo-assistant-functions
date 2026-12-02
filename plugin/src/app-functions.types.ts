@@ -1,24 +1,7 @@
-export interface FunctionParameter {
-	description?: string;
-	name: string;
-	required?: boolean;
-	type: "string" | "number" | "boolean" | "enum" | "object";
-	values?: string[];
-}
-
-export interface FunctionReturn {
-	description?: string;
-	type: string;
-}
-
-export interface FunctionDefinition {
-	/** Android caller privilege, required when prebuilding Android. */
-	android?: { accessLevel: "SELF" | "SYSTEM" | "ANDROID_TRUSTED" };
-	description?: string;
-	name: string;
-	parameters?: FunctionParameter[];
-	returns?: FunctionReturn;
-}
+// The runtime build runs before the plugin build. Import declarations only so the
+// config plugin never loads the React Native runtime while running in Node.
+import type { FunctionDefinition } from "../../build/index";
+export type { FunctionDefinition, FunctionParameter, FunctionReturn } from "../../build/index";
 
 export interface AppFunctionsPluginProps {
 	functions: FunctionDefinition[];

@@ -23,6 +23,13 @@ export interface FunctionReturn {
 export interface FunctionDefinition {
 	/** Caller access required when prebuilding Android. */
 	android?: { accessLevel: "SELF" | "SYSTEM" | "ANDROID_TRUSTED" };
+	/** Explicitly expose this function to iOS App Intents and App Shortcuts. */
+	ios?: {
+		/** Defaults to requiring local device authentication. */
+		authenticationPolicy?: "requiresLocalDeviceAuthentication" | "alwaysAllowed";
+		/** 1–10 invocation phrases, each containing {applicationName}. */
+		phrases: string[];
+	};
 	description?: string;
 	name: string;
 	parameters?: FunctionParameter[];
@@ -33,7 +40,7 @@ export interface FunctionCallEvent {
 	callId: string;
 	functionName: string;
 	params: Record<string, unknown>;
-	/** Aborted when Android cancels or times out this invocation. */
+	/** Aborted when the native invocation is cancelled or times out. */
 	signal: AbortSignal;
 	/** Check immediately before side effects; this is not an atomic authorization guard. */
 	isValid: () => boolean;
@@ -99,22 +106,30 @@ function sendError(callId: string, error: unknown): void {
 	} : {};
 	const message = typeof value.message === "string" ? value.message :
 		typeof error === "string" ? error : "Unknown error";
+	const structured = {
+		code: typeof value.code === "string" ? value.code : "FUNCTION_ERROR",
+		message,
+		...(value.details === undefined ? {} : { details: value.details }),
+	};
 	if (isIOS) {
-		nativeModule.failIntent(callId, { error: message });
+		let serialized: string;
+		try {
+			serialized = JSON.stringify(structured);
+		} catch {
+			// Details may contain circular references or values such as BigInt.
+			serialized = JSON.stringify({ code: structured.code, message: structured.message });
+		}
+		nativeModule.failIntent(callId, serialized);
 	} else {
 		nativeModule.handleFunctionResult(callId, JSON.stringify({
-			error: {
-				code: typeof value.code === "string" ? value.code : "FUNCTION_ERROR",
-				message,
-				...(value.details === undefined ? {} : { details: value.details }),
-			},
+			error: structured,
 		}));
 	}
 }
 
 const activeCalls = new Map<string, { cancel: () => void }>();
-if (isAndroid) {
-	nativeModule.addListener("onFunctionCallCancelled", ({ callId }: { callId: string }) => {
+if (isAndroid || isIOS) {
+	nativeModule.addListener(isIOS ? "onIntentCancelled" : "onFunctionCallCancelled", ({ callId }: { callId: string }) => {
 		activeCalls.get(callId)?.cancel();
 	});
 }
@@ -148,7 +163,7 @@ nativeModule.addListener(
 		};
 		const isValid = (): boolean =>
 			!finished && !controller.signal.aborted &&
-			(!isAndroid || nativeModule.isFunctionCallValid(callId));
+			(isIOS ? nativeModule.isIntentValid(callId) : !isAndroid || nativeModule.isFunctionCallValid(callId));
 		activeCalls.set(callId, {
 			cancel: () => {
 				controller.abort();
@@ -175,7 +190,7 @@ nativeModule.addListener(
 
 export function on(functionName: string, handler: FunctionHandler): () => void {
 	handlers.set(functionName, handler);
-	if (isAndroid) nativeModule.setBridgeReady();
+	if (isAndroid || isIOS) nativeModule.setBridgeReady();
 	return () => {
 		handlers.delete(functionName);
 	};
@@ -207,7 +222,7 @@ export function registerHeadlessHandlers(
 	registerFn: () => (() => void) | void
 ): void {
 	registerFn();
-	if (isAndroid) nativeModule.setBridgeReady();
+	if (isAndroid || isIOS) nativeModule.setBridgeReady();
 }
 
 export function createTypedHandler<
@@ -232,7 +247,7 @@ export function createTypedHandler<
 
 export function setFunctionHandler(handler: FunctionHandler): void {
 	handlers.set("*", handler);
-	if (isAndroid) nativeModule.setBridgeReady();
+	if (isAndroid || isIOS) nativeModule.setBridgeReady();
 }
 
 export function clearFunctionHandler(): void {
